@@ -325,11 +325,29 @@ check_install_env() {
         if (( HAS_INTEL || HAS_AMD )); then
             warn "Hybrid Nvidia + integrated GPU detected: using the PRIME offload path (untested; RTX 3050 hybrid is not verified)."
         fi
-        [[ -r /proc/driver/nvidia/version ]] || die "Nvidia driver is not loaded (/proc/driver/nvidia/version missing)."
+        if [[ ! -r /proc/driver/nvidia/version ]]; then
+            warn "Nvidia driver is not loaded (/proc/driver/nvidia/version missing)."
+            printf 'sudo chwd -a\n'
+            if [[ "$INSTALL_DEPS" == "1" && "$DRY_RUN" == "0" ]]; then
+                local nv_reply=""
+                read -r -p "[fusion-install] Run sudo chwd -a to install Nvidia drivers (reboot required afterward)? [y/N] " nv_reply
+                case "$nv_reply" in
+                    [yY]|[yY][eE][sS])
+                        if ! sudo chwd -a; then
+                            die "Nvidia driver installation (chwd -a) failed."
+                        fi
+                        die "Nvidia drivers installed. Reboot your PC, then re-run fusion-install.sh." ;;
+                    *) die "Nvidia driver not installed. Run 'sudo chwd -a' and reboot, or re-run with '--gpu igpu'." ;;
+                esac
+            elif [[ "$DRY_RUN" == "1" ]]; then
+                die "Nvidia driver is not loaded (dry run: would run 'sudo chwd -a' and require reboot)."
+            else
+                die "Nvidia driver is not loaded. Run 'sudo chwd -a' and reboot, re-run with '--install-deps', or use '--gpu igpu'."
+            fi
+        fi
         local modeset
         modeset="$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || true)"
         [[ "$modeset" == "Y" ]] || die "nvidia_drm modeset is not enabled (modeset=${modeset:-missing}). Add nvidia-drm.modeset=1 to kernel cmdline."
-        [[ -e /usr/lib32/libGLX_nvidia.so.0 ]] || die "32-bit Nvidia GL library missing (/usr/lib32/libGLX_nvidia.so.0). Install lib32-nvidia-utils."
     else
         if (( HAS_NVIDIA )); then
             warn "Integrated GPU (${IGPU_VENDOR:-Intel/AMD}) selected on a hybrid Nvidia system: untested by this project. Continuing."
@@ -347,8 +365,13 @@ check_install_env() {
 
     # Commands required by upstream and by the patched Wine build
     find_missing_deps
-    if (( ${#MISSING_CMDS[@]} > 0 || ${#MISSING_PC[@]} > 0 )); then
-        local -a pkgs=()
+    local -a extra_pkgs=()
+    if [[ "$GPU_MODE" == "nvidia" && ! -e /usr/lib32/libGLX_nvidia.so.0 ]]; then
+        warn "32-bit Nvidia GL library missing (/usr/lib32/libGLX_nvidia.so.0)."
+        extra_pkgs+=(lib32-nvidia-utils)
+    fi
+    if (( ${#MISSING_CMDS[@]} > 0 || ${#MISSING_PC[@]} > 0 || ${#extra_pkgs[@]} > 0 )); then
+        local -a pkgs=("${extra_pkgs[@]}")
         local item
         for item in "${MISSING_CMDS[@]}"; do pkgs+=("$(pkg_for_cmd "$item")"); done
         for item in "${MISSING_PC[@]}"; do pkgs+=("$(pkg_for_pc "$item")"); done
@@ -367,7 +390,7 @@ check_install_env() {
                 *) die "Missing dependencies were not installed." ;;
             esac
             find_missing_deps
-            if (( ${#MISSING_CMDS[@]} > 0 || ${#MISSING_PC[@]} > 0 )); then
+            if (( ${#MISSING_CMDS[@]} > 0 || ${#MISSING_PC[@]} > 0 )) || [[ "$GPU_MODE" == "nvidia" && ! -e /usr/lib32/libGLX_nvidia.so.0 ]]; then
                 die "Dependencies still missing after pacman: ${MISSING_CMDS[*]} ${MISSING_PC[*]}"
             fi
         elif [[ "$DRY_RUN" == "1" ]]; then

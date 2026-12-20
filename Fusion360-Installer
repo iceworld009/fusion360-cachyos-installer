@@ -2,12 +2,19 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 if ! python3 -c 'import PyQt6' >/dev/null 2>&1; then
-    msg="PyQt6 is not installed.\n\nInstall it with:\n  sudo pacman -S --needed python-pyqt6\n\nOr run the CLI installer directly in a terminal:\n  bash \"$SCRIPT_DIR/fusion-install.sh\" --install-deps"
-    if command -v kdialog >/dev/null 2>&1; then
-        kdialog --title "Fusion 360 Installer" --error "$msg" || true
+    msg="PyQt6 (python-pyqt6) is required for the Fusion 360 GUI installer.\n\nInstall it now using:\n  pkexec pacman -S --needed python-pyqt6"
+    if command -v kdialog >/dev/null 2>&1 && command -v pkexec >/dev/null 2>&1; then
+        if kdialog --title "Fusion 360 Installer" --yesno "$msg"; then
+            if ! pkexec pacman -S --needed --noconfirm python-pyqt6; then
+                kdialog --title "Fusion 360 Installer" --error "Failed to install python-pyqt6. You can run the CLI installer in a terminal:\n  bash \"$SCRIPT_DIR/fusion-install.sh\" --install-deps" || true
+                exit 1
+            fi
+        else
+            exit 0
+        fi
     else
-        printf '%b\n' "$msg" >&2
+        printf 'PyQt6 is not installed. Run: sudo pacman -S --needed python-pyqt6\nOr CLI: bash "%s/fusion-install.sh" --install-deps\n' "$SCRIPT_DIR" >&2
+        exit 1
     fi
-    exit 1
 fi
 exec python3 "$SCRIPT_DIR/fusion-installer-gui.py" "$@"

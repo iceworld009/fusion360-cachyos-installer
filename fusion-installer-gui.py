@@ -190,6 +190,8 @@ class FusionInstallerWindow(QMainWindow):
         layout.addLayout(form)
 
         btn_row = QHBoxLayout()
+        self.btn_deps = QPushButton("Check / Install Deps & Drivers")
+        self.btn_deps.clicked.connect(self.action_install_deps)
         self.btn_install = QPushButton("Install / Apply Fixes")
         self.btn_install.clicked.connect(self.action_install)
         self.btn_repair = QPushButton("Repair Installation")
@@ -199,7 +201,7 @@ class FusionInstallerWindow(QMainWindow):
         self.btn_launch = QPushButton("Launch Fusion 360")
         self.btn_launch.clicked.connect(self.action_launch)
 
-        for b in (self.btn_install, self.btn_repair, self.btn_uninstall, self.btn_launch):
+        for b in (self.btn_deps, self.btn_install, self.btn_repair, self.btn_uninstall, self.btn_launch):
             btn_row.addWidget(b)
         layout.addLayout(btn_row)
         layout.addStretch()
@@ -348,7 +350,7 @@ class FusionInstallerWindow(QMainWindow):
 
     def _set_running(self, running: bool) -> None:
         self.btn_stop.setEnabled(running)
-        for b in (self.btn_install, self.btn_repair, self.btn_uninstall, self.btn_launch):
+        for b in (self.btn_deps, self.btn_install, self.btn_repair, self.btn_uninstall, self.btn_launch):
             b.setEnabled(not running)
 
     def run_command_async(self, program: str, args: list[str], extra_env: dict[str, str] | None = None, stdin_text: str | None = None, skip_confirm: bool = False) -> None:
@@ -426,6 +428,29 @@ class FusionInstallerWindow(QMainWindow):
         if self.chk_no_launch.isChecked():
             args.append("--no-launch")
         return args
+
+    def action_install_deps(self) -> None:
+        rc, out = run_quick(
+            ["bash", str(INSTALLER_SH), "--dry-run", "--gpu", self.cmb_gpu.currentData(), "--profile", self.cmb_profile.currentData()],
+            timeout=20,
+        )
+        self.append_log("\n=== Dependency & Driver Check ===\n" + out)
+        if rc == 0:
+            QMessageBox.information(self, "All Ready", "All required packages and GPU drivers are already installed.")
+            return
+        if not shutil.which("pkexec"):
+            QMessageBox.warning(self, "pkexec Missing", "pkexec is not available. Run the command shown in the console in a terminal.")
+            return
+        for line in out.splitlines():
+            s = line.strip()
+            if s == "sudo chwd -a":
+                self.run_command_async("pkexec", ["chwd", "-a"])
+                return
+            if s.startswith("sudo pacman -S --needed "):
+                pkgs = s.split()[4:]
+                self.run_command_async("pkexec", ["pacman", "-S", "--needed", "--noconfirm", *pkgs])
+                return
+        QMessageBox.warning(self, "Preflight Check Failed", out)
 
     def action_install(self) -> None:
         self.run_command_async("bash", self._installer_args())
