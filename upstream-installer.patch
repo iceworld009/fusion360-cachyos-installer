@@ -1,0 +1,108 @@
+--- a/upstream-installer.sh
++++ b/upstream-installer.sh
+@@ -290,6 +290,11 @@
+ ##############################################################################################################################################################################
+ 
+ install_required_packages() {
++    echo -e "${RED}Missing required commands/packages: ${MISSING_COMMANDS[*]}. Refusing to run sudo; install them manually or check your environment.${NOCOLOR}" >&2
++    exit 1
++}
++
++install_required_packages_unused() {
+     echo -e "$(gettext "${YELLOW}The installer will install the required packages for the installation!")${NOCOLOR}"
+     echo -e "$(gettext "${RED}Missing package: ${cmd}")${NOCOLOR}"
+     sleep 2
+@@ -661,7 +664,6 @@
+             autodesk_fusion_shortcuts_load
+             autodesk_fusion_safe_logfile
+             reset_window_not_responding_dialog
+-            xdg-open "https://cryinkfly.com/contributors/"
+             run_wine_autodesk_fusion
+             exit 0;;
+         --build)
+@@ -701,7 +700,11 @@
+ ##############################################################################################################################################################################
+ 
+ create_data_structure() {
+-    rm -rf "$WINE_PFX"
++    if [ -e "$WINE_PFX" ]; then
++        local BACKUP_PFX="$WINE_PFX.backup-$(date +%Y%m%d-%H%M%S)"
++        echo -e "${YELLOW}Existing Wine prefix found; moving it to $BACKUP_PFX${NOCOLOR}"
++        mv "$WINE_PFX" "$BACKUP_PFX"
++    fi
+     mkdir -p "$SELECTED_DIRECTORY/bin" \
+         "$SELECTED_DIRECTORY/downloads/extensions" \
+         "$SELECTED_DIRECTORY/logs" \
+@@ -1238,10 +1241,8 @@
+     sleep 2
+ 
+     if [[ ! -x "$WINE_BUILD_DIR/bin/wine" && "$SELECTED_OPTION" == "--install-fix" ]]; then
+-        download_file "fusion-wine-build.tar.gz" "https://github.com/Lolig4/Autodesk-Fusion-360-for-Linux/releases/download/Pre_Build_Wine%2FProton_01.06.26/fusion-wine-build.tar.gz"
+-        rm -rf "$WINE_BUILD_DIR"
+-        echo -e "$(gettext "${YELLOW}Extracting Custom Fusion Wine Build...${NOCOLOR}")"
+-        tar -xf "$SELECTED_DIRECTORY/downloads/fusion-wine-build.tar.gz" -C "$HOME"
++        echo -e "${RED}Patched Wine build not found at $WINE_BUILD_DIR; run fusion-install.sh first.${NOCOLOR}"
++        exit 1
+     fi
+     if [[ ! -x "$PROTON_DIRECTORY/proton" &&"$SELECTED_OPTION" == "--proton" && "$PROTON_VERSION" == "$PROTON_BUILD_NAME" ]]; then
+         download_file "$PROTON_BUILD_NAME.tar.gz" "https://github.com/Lolig4/Autodesk-Fusion-360-for-Linux/releases/download/Pre_Build_Wine%2FProton_01.06.26/$PROTON_BUILD_NAME.tar.gz"
+@@ -1668,9 +1668,37 @@
+ autodesk_fusion_run_install_client() {
+     echo -e "$(gettext "${YELLOW}Installing Autodesk Fusion 360 Client ...${NOCOLOR}")"
+     sleep 2
+-    timeout -k 10m 9m "$WINE" "$WIN_DOWNLOADS_DIRECTORY/FusionClientInstaller.exe" --quiet 2>> "$SELECTED_DIRECTORY/logs/FusionClientInstaller_1.log"
+-    sleep 5
+-    echo -e "$(gettext "${YELLOW}Finalizing Autodesk Fusion 360 installation...${NOCOLOR}")"
+-    timeout -k 5m 1m "$WINE" "$WIN_DOWNLOADS_DIRECTORY/FusionClientInstaller.exe" --quiet 2>> "$SELECTED_DIRECTORY/logs/FusionClientInstaller_2.log"
+-    echo -e "$(gettext "${GREEN}Autodesk Fusion 360 Client installation completed!${NOCOLOR}")"
++    local attempt=1 max_attempts=3 max_wait=900 waited=0 seen_at=-1 pid=""
++    while (( attempt <= max_attempts )); do
++        echo -e "${YELLOW}Running FusionClientInstaller.exe (attempt ${attempt}/${max_attempts})...${NOCOLOR}"
++        "$WINE" "$WIN_DOWNLOADS_DIRECTORY/FusionClientInstaller.exe" --quiet 2>> "$SELECTED_DIRECTORY/logs/FusionClientInstaller_${attempt}.log" &
++        pid=$!
++        waited=0
++        seen_at=-1
++        while (( waited < max_wait )); do
++            if [[ -n "$(find "$WINE_PFX" -name Fusion360.exe -print -quit 2>/dev/null)" ]]; then
++                if (( seen_at < 0 )); then
++                    seen_at=$waited
++                    echo -e "${GREEN}Fusion360.exe detected at +${waited}s; waiting for installer to settle...${NOCOLOR}"
++                fi
++                if ! kill -0 "$pid" 2>/dev/null || (( waited - seen_at >= 30 )); then
++                    wait "$pid" 2>/dev/null || true
++                    echo -e "$(gettext "${GREEN}Autodesk Fusion 360 Client installation completed!${NOCOLOR}")"
++                    return 0
++                fi
++            elif ! kill -0 "$pid" 2>/dev/null; then
++                wait "$pid" 2>/dev/null || true
++                break
++            fi
++            sleep 5
++            waited=$(( waited + 5 ))
++        done
++        if kill -0 "$pid" 2>/dev/null; then
++            kill "$pid" 2>/dev/null || true
++            wait "$pid" 2>/dev/null || true
++        fi
++        attempt=$(( attempt + 1 ))
++    done
++    echo -e "${RED}FusionClientInstaller.exe did not deploy Fusion360.exe after ${max_attempts} attempts. Check $SELECTED_DIRECTORY/logs/FusionClientInstaller_*.log${NOCOLOR}" >&2
++    exit 1
+ }
+@@ -1719,5 +1719,5 @@
+         export WINE WINESERVER
+ 
+-        "$WINE_BUILD_DIR/bin/wineboot" --init
++        WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE_BUILD_DIR/bin/wineboot" --init
+     elif [[ "$SELECTED_OPTION" == "--proton" ]]; then
+         echo -e "$(gettext "${YELLOW}Init Proton...${NOCOLOR}")"
+@@ -1861,6 +1862,9 @@
+ ##############################################################################################################################################################################
+ 
+ run_wine_autodesk_fusion() {
++    if [ "${FUSION_SKIP_LAUNCH:-0}" = "1" ]; then
++        return 0
++    fi
+     # Execute the Autodesk Fusion 360
+     echo -e "$(gettext "${GREEN}Starting Autodesk Fusion 360 ...${NOCOLOR}")"
+     sleep 2
