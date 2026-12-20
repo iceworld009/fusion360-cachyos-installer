@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+if ! python3 -c 'import PyQt6' >/dev/null 2>&1; then
+    msg="PyQt6 is not installed.\n\nInstall it with:\n  sudo pacman -S --needed python-pyqt6\n\nOr run the CLI installer directly in a terminal:\n  bash \"$SCRIPT_DIR/fusion-install.sh\" --install-deps"
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "Fusion 360 Installer" --error "$msg" || true
+    else
+        printf '%b\n' "$msg" >&2
+    fi
+    exit 1
+fi
 exec python3 "$SCRIPT_DIR/fusion-installer-gui.py" "$@"
